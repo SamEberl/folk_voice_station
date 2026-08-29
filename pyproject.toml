@@ -1,0 +1,21 @@
+[project]
+name = "folk-voice-station"
+version = "0.1.0"
+description = "Voice-driven coding sidecar for a Folk installation"
+authors = [
+    { name = "Sam Eberl", email = "sameberl@tutanota.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "claude-agent-sdk>=0.2.148",
+    "faster-whisper>=1.2.1",
+    "nicegui>=3.16.0",
+    "sounddevice>=0.5.6",
+]
+
+[project.scripts]
+folk-voice-station = "folk_voice_station.main:run"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"

@@ -1,0 +1,9 @@
+# Generated state (per docs/architecture.md's filesystem layout) — the
+# filesystem is the database, and none of it is source.
+/data/
+
+# Python / uv
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
