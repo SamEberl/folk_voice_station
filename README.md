@@ -4,9 +4,17 @@ Voice-driven coding sidecar for the Folk common-room station: push-to-talk
 mic input → speech-to-text → a Claude coding agent that creates/edits/
 switches between Folk projects, plus a transcript UI for a second monitor.
 
-Runs alongside a separate checkout of
-[Folk](https://github.com/FolkComputer/folk) and drives it entirely by
-reading/writing files in that checkout — no network calls between the two.
+Drives a running [Folk](https://github.com/FolkComputer/folk) rig over
+HTTP — POSTing Tcl to its web server's unauthenticated eval-on-POST route
+(see `docs/architecture.md`'s "Processes" section and `remote.py`).
+Defaults to `http://folk-ursprung.local:4273`; override with
+`FOLK_VOICE_STATION_URSPRUNG_URL`.
+
+**Every project is bound to a printed AprilTag.** Creating a project
+prints a page; the project's code runs only while a camera can see that
+page, and stops within ~100ms of it leaving the table. Nothing this
+station makes is permanently resident on the shared projector — put your
+page down to run your thing, take it away to stop it.
 
 ## Docs
 
@@ -21,8 +29,22 @@ reading/writing files in that checkout — no network calls between the two.
 uv sync
 ```
 
-Requires the Folk checkout to exist (default: sibling `../folk`; override
-with `FOLK_DIR`).
+Requires network access to the Folk rig (default:
+`http://folk-ursprung.local:4273`; override with
+`FOLK_VOICE_STATION_URSPRUNG_URL`), and that its hostname there
+(`[info hostname]` on that machine) match `FOLK_VOICE_STATION_URSPRUNG_HOSTNAME`
+(default: `folk-ursprung`).
+
+The agent authenticates with your Claude subscription: the Claude Agent SDK
+spawns the `claude` CLI, so a `claude /login` on this machine is all the
+setup there is (no `ANTHROPIC_API_KEY`). Because that subprocess inherits
+this process's environment, startup also clears the provider overrides a
+shell may have set globally — `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_API_KEY`,
+`ANTHROPIC_DEFAULT_*_MODEL`, and friends — so the station can't silently
+end up on someone's Bedrock or Vertex account (see
+`config.use_subscription_auth`; it logs whatever it removed at startup).
+To keep the ambient environment instead — a deployment that genuinely does
+want Bedrock or an API key — run with `FOLK_VOICE_STATION_KEEP_AGENT_ENV=1`.
 
 The real pedal (`pedal.py`) needs `evdev`, which has no prebuilt wheel and
 needs Python headers to compile (`sudo apt-get install python3.12-dev` on
@@ -60,14 +82,19 @@ for the reasoning, all easy to change via env vars):
   `FOLK_VOICE_STATION_PEDAL_DEVICE`, else autodiscovery by matching
   `evdev` device names against `config.PEDAL_NAME_HINTS`. Update the hint
   list (or set the env var) once the real pedal's device name is known.
-- **Station hostname** (`config.py`): `socket.gethostname()`, which
-  resolves the same way as Folk's own `boot.folk` (`[info hostname]` in
-  Tcl) on the same machine — both wrap `gethostname(2)`. Overridable via
-  `FOLK_VOICE_STATION_HOSTNAME`.
+- **Rig hostname** (`config.py`): `FOLK_VOICE_STATION_URSPRUNG_HOSTNAME`
+  must match the target Folk process's own `[info hostname]` (queried
+  directly against the live rig, not assumed).
+- **Printed-program directory** (`config.py`): where the rig keeps
+  `<tagid>.folk` for each printed page. Defaults to
+  `$::env(HOME)/folk-data/program`, evaluated on the rig; override with
+  `FOLK_VOICE_STATION_URSPRUNG_PROGRAM_DIR`. Folk itself learns this from
+  a `the program save directory is /saveDir/` statement, but the web eval
+  endpoint can't run statement queries, so it's configured here.
 - **`main.folk` boilerplate** (`projects.py`): a `display-saver.folk`-style
   program that draws the project's name as text directly onto the
-  display — no camera/AprilTag setup required, so a brand-new project
-  shows something on the projector immediately.
+  display, so a brand-new project shows something the first time its tag
+  is put down.
 
 ## Status
 

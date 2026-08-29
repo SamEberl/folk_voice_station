@@ -1,23 +1,33 @@
-"""Project file-juggling: create/list/activate, and the copy-on-activate
-/ copy-on-edit mirroring into the Folk checkout described in
-docs/architecture.md's "Filesystem layout" section.
+"""Project file-juggling: create/list/activate, and pushing a project's
+code to the AprilTag it's bound to on the rig.
 
 The filesystem *is* the database here — no project ever exists only in
 memory. Every function in this module reads or writes through to disk so
 a sidecar restart can pick up exactly where it left off.
+
+Two things a project has, kept deliberately separate:
+
+- *Active* means "the project the voice agent edits". Sidecar-local, set
+  by voice, and invisible to the rig.
+- Its *tag* is what makes it run: code is bound to a printed AprilTag, and
+  Folk runs it only while a camera can see that page (see remote.py).
+
+They used to be the same thing — activating a project mirrored it to
+`vs-active.folk`, which the rig ran permanently. In a room where several
+people share the projector, that meant whoever spoke last owned the
+display until someone intervened.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import config, remote
 
 # Directory used as the agent's cwd when no project is active yet (see
 # agent.py: "a neutral 'no active project' directory"). Kept under data/
@@ -50,6 +60,10 @@ class ProjectMeta:
     slug: str
     name: str
     created: float
+    # The AprilTag this project's code is bound to on the rig, or None if
+    # no page has been printed for it yet. A project with no tag has no
+    # way to run at all -- that's the point of the model, not a gap.
+    tag_id: int | None = None
 
     @property
     def dir(self) -> Path:
@@ -106,11 +120,25 @@ def project_exists(slug: str) -> bool:
 
 def load_meta(slug: str) -> ProjectMeta:
     data = _read_json(meta_path(slug))
-    return ProjectMeta(slug=data["slug"], name=data["name"], created=data["created"])
+    # tag_id is absent in metadata written before programs were tag-bound.
+    return ProjectMeta(
+        slug=data["slug"],
+        name=data["name"],
+        created=data["created"],
+        tag_id=data.get("tag_id"),
+    )
 
 
 def _save_meta(meta: ProjectMeta) -> None:
-    _write_json(meta_path(meta.slug), {"name": meta.name, "slug": meta.slug, "created": meta.created})
+    _write_json(
+        meta_path(meta.slug),
+        {
+            "name": meta.name,
+            "slug": meta.slug,
+            "created": meta.created,
+            "tag_id": meta.tag_id,
+        },
+    )
 
 
 def list_projects() -> list[ProjectMeta]:
@@ -148,20 +176,55 @@ def _set_active_slug(slug: str) -> None:
     config.ACTIVE_PROJECT_FILE.write_text(slug + "\n")
 
 
-def mirror_active_main_folk(slug: str) -> None:
-    """Copy data/projects/<slug>/main.folk -> $FOLK_DIR/user-programs/
-    <hostname>/vs-active.folk. Called on activation and again after every
-    agent edit to the active project's source (see architecture.md's
-    "Edit the active project's code" step).
+def sync_program(slug: str) -> None:
+    """Push data/projects/<slug>/main.folk to the rig as the code bound to
+    this project's AprilTag (see remote.write_program_code).
+
+    Called after every agent edit. The program runs only while its tag is
+    on the table, so this is a no-op for anyone in the room who isn't
+    holding that page -- unlike the old vs-active.folk mirror, which put
+    the active project on the shared projector permanently.
+
+    Raises ProjectError if the project has no tag yet (nothing to bind the
+    code to), or remote.RemoteError if the rig is unreachable.
     """
-    config.USER_PROGRAMS_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(main_folk_path(slug), config.ACTIVE_FOLK_FILE)
+    meta = load_meta(slug)
+    if meta.tag_id is None:
+        raise ProjectError(
+            f"project '{slug}' has no AprilTag yet -- print one with "
+            "print_tag_for() before its code can run"
+        )
+    remote.write_program_code(meta.tag_id, main_folk_path(slug).read_text())
+
+
+def print_tag_for(slug: str) -> int:
+    """Print this project's physical AprilTag page and record its id.
+
+    Call this once per project, at creation: every call mints a new tag
+    and a new sheet of paper. Later edits go through sync_program(), which
+    rebinds code to the tag that already exists.
+
+    Returns the tag id, which is also persisted to meta.json -- without it
+    the project can never run, so a failed print is a hard error here
+    rather than something to shrug off.
+    """
+    meta = load_meta(slug)
+    tag_id = remote.print_program(main_folk_path(slug).read_text())
+    meta.tag_id = tag_id
+    _save_meta(meta)
+    return tag_id
 
 
 def activate_project(slug: str) -> ProjectMeta:
+    """Make `slug` the project the agent edits.
+
+    Deliberately does not touch the rig. "Active" now means "the project
+    the voice agent is working on", not "the project on the projector" --
+    what's on the projector is decided by which tags are physically on the
+    table, by whoever put them there.
+    """
     if not project_exists(slug):
         raise ProjectError(f"no such project: {slug}")
-    mirror_active_main_folk(slug)
     _set_active_slug(slug)
     return load_meta(slug)
 

@@ -17,7 +17,7 @@ from typing import Callable
 import numpy as np
 from nicegui import app, ui
 
-from . import agent, config, pedal, projects, recorder, transcribe
+from . import agent, config, pedal, projects, recorder, remote, transcribe
 from .ui import app as ui_app
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -120,10 +120,15 @@ class Station:
         self._main_loop = asyncio.get_running_loop()
         if self.pedal_listener is not None:
             self.pedal_listener.start()
+        try:
+            remote.check_reachable()
+            reachable = "reachable"
+        except remote.RemoteError as e:
+            reachable = f"UNREACHABLE ({e})"
         logger.info(
-            "folk_voice_station ready: FOLK_DIR=%s active-mirror=%s pedal_backend=%s",
-            config.FOLK_DIR,
-            config.ACTIVE_FOLK_FILE,
+            "folk_voice_station ready: ursprung=%s (%s) pedal_backend=%s",
+            config.URSPRUNG_URL,
+            reachable,
             config.PEDAL_BACKEND,
         )
 
@@ -135,14 +140,13 @@ class Station:
 
 def run() -> None:
     config.ensure_data_dirs()
-
-    if not config.FOLK_DIR.is_dir():
-        raise SystemExit(
-            f"FOLK_DIR does not point at a Folk checkout: {config.FOLK_DIR}\n"
-            "Set the FOLK_DIR env var, or place a Folk checkout at that path "
-            "(default: a sibling '../folk' directory)."
-        )
-
+    # Before anything can spawn the agent CLI (see config.use_subscription_auth
+    # for why this is an os.environ mutation and not a ClaudeAgentOptions arg).
+    scrubbed = config.use_subscription_auth()
+    if scrubbed:
+        logger.info("agent auth: using Claude subscription login, ignoring %s", ", ".join(scrubbed))
+    elif config.KEEP_AGENT_ENV:
+        logger.info("agent auth: FOLK_VOICE_STATION_KEEP_AGENT_ENV=1, using the ambient environment")
     station = Station()
     app.on_startup(station.on_startup)
     app.on_shutdown(station.on_shutdown)
